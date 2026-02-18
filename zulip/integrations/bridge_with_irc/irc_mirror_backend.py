@@ -101,6 +101,17 @@ class IRCBot(irc.bot.SingleServerIRCBot):
         z2i = mp.Process(target=self.zulip_client.call_on_each_message, args=(forward_to_irc,))
         z2i.start()
 
+    def on_privnotice(self, c: ServerConnection, e: Event) -> None:
+        nick = e.source.split("!")[0] if e.source else ""
+        msg = e.arguments[0] if e.arguments else ""
+        if nick.lower() == "nickserv" and (
+            "you are now identified" in msg.lower()
+            or "you are already identified" in msg.lower()
+            or "successfully identified" in msg.lower()
+            or "password accepted" in msg.lower()
+        ):
+            c.join(self.channel)
+
     def on_privmsg(self, c: ServerConnection, e: Event) -> None:
         content = e.arguments[0]
         sender = self.zulip_sender(e.source)
