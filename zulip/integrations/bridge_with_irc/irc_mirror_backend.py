@@ -71,6 +71,11 @@ class IRCBot(irc.bot.SingleServerIRCBot):
         else:
             c.join(self.channel)
 
+    def on_join(self, c: ServerConnection, e: Event) -> None:
+        # Only react to our own join, not other users joining
+        if e.source.split("!")[0] != c.get_nickname():
+            return
+
         def forward_to_irc(msg: Dict[str, Any]) -> None:
             not_from_zulip_bot = msg["sender_email"] != self.zulip_client.email
             if not not_from_zulip_bot:
@@ -98,7 +103,7 @@ class IRCBot(irc.bot.SingleServerIRCBot):
             for line in msg["content"].split("\n"):
                 send(line)
 
-        z2i = mp.Process(target=self.zulip_client.call_on_each_message, args=(forward_to_irc,))
+        z2i = threading.Thread(target=self.zulip_client.call_on_each_message, args=(forward_to_irc,), daemon=True)
         z2i.start()
 
     def on_privnotice(self, c: ServerConnection, e: Event) -> None:
