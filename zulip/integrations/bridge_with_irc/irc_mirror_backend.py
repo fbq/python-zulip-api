@@ -66,9 +66,10 @@ class IRCBot(irc.bot.SingleServerIRCBot):
 
     def on_welcome(self, c: ServerConnection, e: Event) -> None:
         if len(self.nickserv_password) > 0:
-            msg = f"identify {self.nickserv_password}"
-            c.privmsg("NickServ", msg)
-        c.join(self.channel)
+            c.privmsg("NickServ", f"identify {self.nickserv_password}")
+            # Channel join will happen in on_privnotice once NickServ confirms
+        else:
+            c.join(self.channel)
 
         def forward_to_irc(msg: Dict[str, Any]) -> None:
             not_from_zulip_bot = msg["sender_email"] != self.zulip_client.email
