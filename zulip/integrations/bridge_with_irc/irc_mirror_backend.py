@@ -1,9 +1,11 @@
 import logging
-import multiprocessing as mp
+import ssl
 import sys
+import threading
 from typing import Any, Dict, Optional
 
 import irc.bot
+import irc.connection
 import irc.strings
 from irc.client import Event, ServerConnection, ip_numstr_to_quad
 
@@ -35,7 +37,13 @@ class IRCBot(irc.bot.SingleServerIRCBot):
                 self, [(server, port, sasl_password)], nickname, nickname, sasl_login=nickname
             )
         else:
-            irc.bot.SingleServerIRCBot.__init__(self, [(server, port)], nickname, nickname)
+            ssl_context = ssl.create_default_context()
+            ssl_factory = irc.connection.Factory(
+                wrapper=lambda sock: ssl_context.wrap_socket(sock, server_hostname=server)
+            )
+            irc.bot.SingleServerIRCBot.__init__(
+                self, [(server, port)], nickname, nickname, connect_factory=ssl_factory
+            )
 
     def zulip_sender(self, sender_string: str) -> str:
         nick = sender_string.split("!")[0]
