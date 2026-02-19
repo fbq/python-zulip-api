@@ -123,17 +123,20 @@ class IRCBot(irc.bot.SingleServerIRCBot):
         if sender.endswith("_zulip@" + self.IRC_DOMAIN):
             return
 
-        # Forward the PM to Zulip
-        print(
-            self.zulip_client.send_message(
-                {
-                    "sender": sender,
-                    "type": "private",
-                    "to": "username@example.com",
-                    "content": content,
-                }
+        # Forward the PM to Zulip in a thread to avoid blocking the IRC event loop
+        def send() -> None:
+            print(
+                self.zulip_client.send_message(
+                    {
+                        "sender": sender,
+                        "type": "private",
+                        "to": "username@example.com",
+                        "content": content,
+                    }
+                )
             )
-        )
+
+        threading.Thread(target=send, daemon=True).start()
 
     def on_pubmsg(self, c: ServerConnection, e: Event) -> None:
         content = e.arguments[0]
@@ -141,17 +144,20 @@ class IRCBot(irc.bot.SingleServerIRCBot):
         if sender.endswith("_zulip@" + self.IRC_DOMAIN):
             return
 
-        # Forward the stream message to Zulip
-        print(
-            self.zulip_client.send_message(
-                {
-                    "type": "stream",
-                    "to": self.stream,
-                    "subject": self.topic,
-                    "content": f"**{sender}**: {content}",
-                }
+        # Forward the stream message to Zulip in a thread to avoid blocking the IRC event loop
+        def send() -> None:
+            print(
+                self.zulip_client.send_message(
+                    {
+                        "type": "stream",
+                        "to": self.stream,
+                        "subject": self.topic,
+                        "content": f"**{sender}**: {content}",
+                    }
+                )
             )
-        )
+
+        threading.Thread(target=send, daemon=True).start()
 
     def on_dccmsg(self, c: ServerConnection, e: Event) -> None:
         c.privmsg("You said: " + e.arguments[0])
