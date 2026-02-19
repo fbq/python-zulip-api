@@ -142,6 +142,18 @@ class IRCBot(irc.bot.SingleServerIRCBot):
         if sender.endswith("_zulip@" + self.IRC_DOMAIN):
             return
 
+        nick = e.source.split("!")[0]
+        if content.strip().startswith("!who"):
+            parts = content.strip().split(None, 1)
+            query = parts[1] if len(parts) > 1 else None
+            threading.Thread(
+                target=self._handle_who_command, args=(c, nick, query), daemon=True
+            ).start()
+            return
+        if content.strip() == "!help":
+            self._handle_help_command(c, nick)
+            return
+
         # Forward the PM to Zulip in a thread to avoid blocking the IRC event loop
         def send() -> None:
             self._send_to_zulip(
@@ -155,10 +167,99 @@ class IRCBot(irc.bot.SingleServerIRCBot):
 
         threading.Thread(target=send, daemon=True).start()
 
+    def _handle_help_command(self, c: ServerConnection, target: str) -> None:
+        commands = [
+            ("!who", "List all active/idle users on Zulip."),
+            ("!who <name>", "Search for a Zulip user by name (case-insensitive)."),
+            ("!help", "Show this help message."),
+        ]
+        for cmd, desc in commands:
+            c.privmsg(target, f"{cmd} — {desc}")
+
+    def _handle_who_command(
+        self, c: ServerConnection, target: Optional[str] = None, query: Optional[str] = None
+    ) -> None:
+        if target is None:
+            target = self.channel
+
+        presence_resp = self.zulip_client.get_realm_presence()
+        if presence_resp["result"] != "success":
+            c.privmsg(target, "ERROR: Could not fetch presence data from Zulip.")
+            return
+
+        users_resp = self.zulip_client.get_users()
+        if users_resp["result"] != "success":
+            c.privmsg(target, "ERROR: Could not fetch user list from Zulip.")
+            return
+
+        if query:
+            # Search mode: substring match on full name, show status for each match
+            q = query.lower()
+            matched = []
+            for u in users_resp["members"]:
+                if u.get("is_bot", False):
+                    continue
+                if q not in u["full_name"].lower():
+                    continue
+                pdata = presence_resp["presences"].get(u["email"], {})
+                status = pdata.get("aggregated", {}).get("status", "offline")
+                matched.append((u["full_name"], status))
+
+            if not matched:
+                c.privmsg(target, f"No Zulip users found matching '{query}'.")
+                return
+            for name, status in sorted(matched):
+                c.privmsg(target, f"{name}: {status}")
+            return
+
+        # No query: list all active/idle users
+        email_to_name = {
+            u["email"]: u["full_name"]
+            for u in users_resp["members"]
+            if not u.get("is_bot", False)
+        }
+
+        active, idle = [], []
+        for email, data in presence_resp["presences"].items():
+            status = data.get("aggregated", {}).get("status", "offline")
+            if status not in ("active", "idle"):
+                continue
+            name = email_to_name.get(email, email)
+            (active if status == "active" else idle).append(name)
+
+        if not active and not idle:
+            c.privmsg(target, "No users currently active or idle on Zulip.")
+            return
+
+        for label, names in (("Active", active), ("Idle", idle)):
+            if not names:
+                continue
+            header = f"{label} ({len(names)}): "
+            line = header
+            for name in sorted(names):
+                chunk = name + ", "
+                # Stay well under IRC's 512-byte message limit
+                if len(line) + len(chunk) > 400:
+                    c.privmsg(target, line.rstrip(", "))
+                    line = header
+                line += chunk
+            c.privmsg(target, line.rstrip(", "))
+
     def on_pubmsg(self, c: ServerConnection, e: Event) -> None:
         content = e.arguments[0]
         sender = self.zulip_sender(e.source)
         if sender.endswith("_zulip@" + self.IRC_DOMAIN):
+            return
+
+        if content.strip().startswith("!who"):
+            parts = content.strip().split(None, 1)
+            query = parts[1] if len(parts) > 1 else None
+            threading.Thread(
+                target=self._handle_who_command, args=(c, None, query), daemon=True
+            ).start()
+            return
+        if content.strip() == "!help":
+            self._handle_help_command(c, self.channel)
             return
 
         # Forward the stream message to Zulip in a thread to avoid blocking the IRC event loop
