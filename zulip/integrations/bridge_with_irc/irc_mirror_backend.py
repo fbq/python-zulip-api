@@ -2,7 +2,10 @@ import logging
 import ssl
 import sys
 import threading
+import time
 from typing import Any, Dict, Optional
+
+import requests
 
 import irc.bot
 import irc.connection
@@ -60,6 +63,22 @@ class IRCBot(irc.bot.SingleServerIRCBot):
                 f"The bot is not yet subscribed to stream '{self.stream}'. Please subscribe the bot to the stream first."
             )
             sys.exit(1)
+
+    def _send_to_zulip(self, message: Dict[str, Any], max_retries: int = 3) -> None:
+        for attempt in range(max_retries):
+            try:
+                print(self.zulip_client.send_message(message))
+                return
+            except (requests.exceptions.Timeout, requests.exceptions.SSLError):
+                if attempt < max_retries - 1:
+                    print(
+                        f"Timed out sending message to Zulip (attempt {attempt + 1}/{max_retries}), retrying in 5s..."
+                    )
+                    time.sleep(5)
+                else:
+                    print(
+                        f"ERROR: Failed to send message to Zulip after {max_retries} attempts: {message}"
+                    )
 
     def on_nicknameinuse(self, c: ServerConnection, e: Event) -> None:
         c.nick(c.get_nickname().replace("_zulip", "__zulip"))
@@ -125,15 +144,13 @@ class IRCBot(irc.bot.SingleServerIRCBot):
 
         # Forward the PM to Zulip in a thread to avoid blocking the IRC event loop
         def send() -> None:
-            print(
-                self.zulip_client.send_message(
-                    {
-                        "sender": sender,
-                        "type": "private",
-                        "to": "username@example.com",
-                        "content": content,
-                    }
-                )
+            self._send_to_zulip(
+                {
+                    "sender": sender,
+                    "type": "private",
+                    "to": "username@example.com",
+                    "content": content,
+                }
             )
 
         threading.Thread(target=send, daemon=True).start()
@@ -146,15 +163,13 @@ class IRCBot(irc.bot.SingleServerIRCBot):
 
         # Forward the stream message to Zulip in a thread to avoid blocking the IRC event loop
         def send() -> None:
-            print(
-                self.zulip_client.send_message(
-                    {
-                        "type": "stream",
-                        "to": self.stream,
-                        "subject": self.topic,
-                        "content": f"**{sender}**: {content}",
-                    }
-                )
+            self._send_to_zulip(
+                {
+                    "type": "stream",
+                    "to": self.stream,
+                    "subject": self.topic,
+                    "content": f"**{sender}**: {content}",
+                }
             )
 
         threading.Thread(target=send, daemon=True).start()
@@ -169,27 +184,23 @@ class IRCBot(irc.bot.SingleServerIRCBot):
 
         if is_channel(e.target):
             def send() -> None:
-                print(
-                    self.zulip_client.send_message(
-                        {
-                            "type": "stream",
-                            "to": self.stream,
-                            "subject": self.topic,
-                            "content": message,
-                        }
-                    )
+                self._send_to_zulip(
+                    {
+                        "type": "stream",
+                        "to": self.stream,
+                        "subject": self.topic,
+                        "content": message,
+                    }
                 )
         else:
             def send() -> None:
-                print(
-                    self.zulip_client.send_message(
-                        {
-                            "sender": sender,
-                            "type": "private",
-                            "to": "username@example.com",
-                            "content": message,
-                        }
-                    )
+                self._send_to_zulip(
+                    {
+                        "sender": sender,
+                        "type": "private",
+                        "to": "username@example.com",
+                        "content": message,
+                    }
                 )
 
         threading.Thread(target=send, daemon=True).start()
