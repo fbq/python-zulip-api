@@ -105,11 +105,27 @@ class IRCBot(irc.bot.SingleServerIRCBot):
                 in_the_specified_stream = msg["display_recipient"] == self.stream
                 at_the_specified_subject = msg["subject"].casefold() == self.topic.casefold()
                 if in_the_specified_stream and at_the_specified_subject:
+                    content = msg["content"].strip()
+                    if content.startswith("!"):
+                        threading.Thread(
+                            target=self._handle_zulip_command,
+                            args=(content, self.stream, self.topic),
+                            daemon=True,
+                        ).start()
+                        return
                     msg["content"] = "@**{}**: ".format(msg["sender_full_name"]) + msg["content"]
                     send = lambda x: c.privmsg(self.channel, x)
                 else:
                     return
             else:
+                content = msg["content"].strip()
+                if content.startswith("!"):
+                    threading.Thread(
+                        target=self._handle_zulip_command,
+                        kwargs={"command": content, "sender_email": msg["sender_email"]},
+                        daemon=True,
+                    ).start()
+                    return
                 recipients = [
                     u["short_name"]
                     for u in msg["display_recipient"]
@@ -166,6 +182,48 @@ class IRCBot(irc.bot.SingleServerIRCBot):
             )
 
         threading.Thread(target=send, daemon=True).start()
+
+    def _handle_zulip_command(
+        self,
+        command: str,
+        stream: Optional[str] = None,
+        topic: Optional[str] = None,
+        sender_email: Optional[str] = None,
+    ) -> None:
+        cmd_parts = command.strip().split(None, 1)
+        cmd = cmd_parts[0].lower()
+
+        if cmd == "!who":
+            query = cmd_parts[1].strip() if len(cmd_parts) > 1 else None
+            channel_obj = self.channels.get(irc.strings.IRCFoldedCase(self.channel))
+            if channel_obj is None:
+                content = f"Not currently joined to {self.channel}."
+            elif query:
+                matched = sorted(u for u in channel_obj.users() if query.lower() in u.lower())
+                if matched:
+                    content = f"IRC users matching '{query}': {', '.join(matched)}"
+                else:
+                    content = f"No IRC users found matching '{query}'."
+            else:
+                users = sorted(channel_obj.users())
+                if users:
+                    content = f"IRC users in {self.channel} ({len(users)}): {', '.join(users)}"
+                else:
+                    content = f"No users currently in {self.channel}."
+        elif cmd == "!help":
+            content = (
+                "**Available commands:**\n"
+                "- `!who` — List users currently in the IRC channel.\n"
+                "- `!who <name>` — Search for an IRC user by nick (case-insensitive).\n"
+                "- `!help` — Show this help message."
+            )
+        else:
+            return
+
+        if sender_email is not None:
+            self._send_to_zulip({"type": "private", "to": sender_email, "content": content})
+        else:
+            self._send_to_zulip({"type": "stream", "to": stream, "subject": topic, "content": content})
 
     def _handle_help_command(self, c: ServerConnection, target: str) -> None:
         commands = [
