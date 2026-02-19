@@ -7,7 +7,7 @@ from typing import Any, Dict, Optional
 import irc.bot
 import irc.connection
 import irc.strings
-from irc.client import Event, ServerConnection, ip_numstr_to_quad
+from irc.client import Event, ServerConnection, ip_numstr_to_quad, is_channel
 
 
 class IRCBot(irc.bot.SingleServerIRCBot):
@@ -156,6 +156,41 @@ class IRCBot(irc.bot.SingleServerIRCBot):
                     }
                 )
             )
+
+        threading.Thread(target=send, daemon=True).start()
+
+    def on_action(self, c: ServerConnection, e: Event) -> None:
+        content = e.arguments[0]
+        sender = self.zulip_sender(e.source)
+        if sender.endswith("_zulip@" + self.IRC_DOMAIN):
+            return
+
+        message = f"* **{sender}** {content}"
+
+        if is_channel(e.target):
+            def send() -> None:
+                print(
+                    self.zulip_client.send_message(
+                        {
+                            "type": "stream",
+                            "to": self.stream,
+                            "subject": self.topic,
+                            "content": message,
+                        }
+                    )
+                )
+        else:
+            def send() -> None:
+                print(
+                    self.zulip_client.send_message(
+                        {
+                            "sender": sender,
+                            "type": "private",
+                            "to": "username@example.com",
+                            "content": message,
+                        }
+                    )
+                )
 
         threading.Thread(target=send, daemon=True).start()
 
